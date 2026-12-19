@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from rpi_bad_power_ng import HardwareMetrics, NvmeThermalStatus, ThrottledStatus
 
+from custom_components.rpi_power_ng import binary_sensor
 from custom_components.rpi_power_ng.const import (
     DESCRIPTION_NORMALIZED,
     DESCRIPTION_UNDER_VOLTAGE,
@@ -61,6 +62,9 @@ async def test_push_mode_events_and_repair_issue(
     assert state is not None
     assert state.state == STATE_OFF
     assert state.attributes["monitoring_mode"] == "push"
+    assert state.attributes["under_voltage_events"] == 1
+    assert "last_under_voltage" in state.attributes
+    assert binary_sensor.PARALLEL_UPDATES == 0
     assert client.emit_initial_args == [True]
     # Only the initial setup read ran; push events did not trigger extra get() calls.
     assert client.get_calls == 1
@@ -135,6 +139,8 @@ async def test_startup_normal_does_not_log_normalized(
     assert state is not None
     assert state.state == STATE_OFF
     assert state.attributes["monitoring_mode"] == "polling"
+    assert state.attributes["under_voltage_events"] == 0
+    assert "last_under_voltage" not in state.attributes
     assert DESCRIPTION_NORMALIZED not in caplog.text
 
 
@@ -390,7 +396,7 @@ async def test_nvme_thermal_alarm_binary_sensor(
     )
     monkeypatch.setattr(
         "custom_components.rpi_power_ng.get_hardware_metrics",
-        lambda: metrics_sequence.pop(0),
+        lambda **_kwargs: metrics_sequence.pop(0),
     )
 
     entry = MockConfigEntry(domain=DOMAIN, title=NAME)

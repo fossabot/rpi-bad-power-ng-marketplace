@@ -2,6 +2,7 @@
 
 [![Validate](https://github.com/marcomsousa/rpi-bad-power-ng-marketplace/actions/workflows/validate.yml/badge.svg)](https://github.com/marcomsousa/rpi-bad-power-ng-marketplace/actions/workflows/validate.yml)
 [![CI](https://github.com/marcomsousa/rpi-bad-power-ng-marketplace/actions/workflows/ci.yml/badge.svg)](https://github.com/marcomsousa/rpi-bad-power-ng-marketplace/actions/workflows/ci.yml)
+[![HACS Default](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://github.com/hacs/default)
 [![GitHub Release](https://img.shields.io/github/v/release/marcomsousa/rpi-bad-power-ng-marketplace)](https://github.com/marcomsousa/rpi-bad-power-ng-marketplace/releases)
 [![License: MIT](https://img.shields.io/github/license/marcomsousa/rpi-bad-power-ng-marketplace)](LICENSE)
 
@@ -17,9 +18,11 @@ Home Assistant Core's built-in `rpi_power` integration still relies on `rpi-bad-
 - **Resilient error recovery** — Handles transient sysfs I/O and permission errors gracefully by marking entities unavailable and automatically resuming when the sysfs file recovers.
 - **Actionable Repair issues** — Creates a persistent, fixable Home Assistant Repair issue whenever under-voltage is detected (and avoids spurious "Voltage normalized" logs on boot).
 - **Rich Raspberry Pi device identity** — Automatically populates `model`, `model_id` (SoC processor), hardware revision, serial number (redacted in diagnostics), and Linux kernel version on the Home Assistant device page.
-- **Auto-discovered hardware & thermal diagnostic sensors** — Exposes CPU temperature, Raspberry Pi 5 RP1 temperature, active cooler / PoE HAT fan speed (`RPM`) and PWM duty cycle (`%`), CPU frequency (`MHz` + governor), NVMe SSD temperature + thermal alarm, and Raspberry Pi 5 negotiated USB-PD PSU max current (`A`) purely from read-only Linux `hwmon` / `cpufreq` / Device Tree (only sensors present on your host are created).
-- **Extended `get_throttled` diagnostic sensors** — Automatically exposes `ARM frequency capped`, `Throttled`, and `Soft temperature limit` binary sensors (with `occurred_since_boot` attributes) via a single shared coordinator on kernels providing the `get_throttled` sysfs file.
-- **Built-in Diagnostics** — Download sanitized reader, sysfs path, push capability, throttling telemetry, `board_info`, and `hardware_metrics` directly from the device page.
+- **Auto-discovered hardware & thermal diagnostic sensors** — Exposes CPU temperature (with trip points), Raspberry Pi 5 RP1 temperature, active cooler / PoE HAT fan speed (`RPM`) and PWM duty cycle (`%`), CPU frequency (`MHz` + governor), NVMe SSD temperature/alarm (with model, firmware, and PCIe link speed/width), RTC backup battery voltage (when fitted), and Raspberry Pi 5 negotiated USB-PD PSU max current (`A`, official PSU flag, and PDO profiles).
+- **Raspberry Pi 5 PMIC power & voltage telemetry (`/dev/vcio`)** — Exposes `5V input voltage` (`EXT5V_V`), `Total PMIC power` (`W`), `SoC core voltage` (`V`), and `SoC core current` (`A`) via pure-Python VideoCore mailbox `ioctl` (no `vcgencmd` binary; toggleable in **Options**).
+- **Extended `get_throttled` diagnostic sensors** — Automatically exposes `ARM frequency capped`, `Throttled`, and `Soft temperature limit` binary sensors (with `occurred_since_boot` attributes) via a single shared coordinator from legacy sysfs or `/dev/vcio` on Raspberry Pi 5 / Linux 6.x kernels.
+- **Under-voltage incident tracking & Options flow** — Tracks `under_voltage_events` and `last_under_voltage` timestamp on `Power status` and lets you configure the hardware/PMIC polling interval (`10–300 s`) and PMIC polling directly in **Configure**.
+- **Built-in Diagnostics** — Download sanitized reader, sysfs path, options, push capability, throttling telemetry, `board_info` (incl. USB-PD/bootloader), and `hardware_metrics` (incl. PMIC) directly from the device page.
 - **Zero external system tools** — Pure read-only Linux sysfs access; works natively on Home Assistant OS and Docker containers without `vcgencmd` or root privileges.
 
 ## Compatibility
@@ -51,18 +54,23 @@ Home Assistant Core's built-in `rpi_power` integration still relies on `rpi-bad-
 
 | Entity | Device Class | Category | Description |
 |---|---|---|---|
-| **Power status** | `problem` | Diagnostic | `Problem` (`on`) when under-voltage is detected; `OK` (`off`) when voltage is normal. Exposes `monitoring_mode` (`push` or `polling`). |
-| **CPU temperature** | `temperature` | Diagnostic | SoC / CPU temperature (`°C`) from `cpu_thermal` / `thermal_zone*`. |
+| **Power status** | `problem` | Diagnostic | `Problem` (`on`) when under-voltage is detected; `OK` (`off`) when voltage is normal. Exposes `monitoring_mode`, `under_voltage_events`, and `last_under_voltage`. |
+| **CPU temperature** | `temperature` | Diagnostic | SoC / CPU temperature (`°C`) from `cpu_thermal` / `thermal_zone*` plus active/critical trip point attributes. |
 | **RP1 temperature** *(Raspberry Pi 5)* | `temperature` | Diagnostic | RP1 I/O controller die temperature (`°C`) from `rp1_adc`. |
 | **Cooling fan speed** *(PWM fan)* | — (`RPM`) | Diagnostic | Active cooler speed (`RPM`) plus `pwm`, `pwm_percent`, and `cooling_state` attributes. |
 | **Cooling fan duty cycle** *(PWM / PoE HAT fan)* | — (`%`) | Diagnostic | Fan PWM duty cycle (`%`) plus `pwm`, `cooling_state`, and `cooling_max_state` attributes. |
 | **CPU frequency** | `frequency` | Diagnostic | Current CPU scaling frequency (`MHz`) plus `min_mhz`, `max_mhz`, and `governor` attributes. |
-| **NVMe temperature** *(NVMe SSD)* | `temperature` | Diagnostic | NVMe composite temperature (`°C`) plus `max_c`, `crit_c`, and `alarm` attributes. |
+| **NVMe temperature** *(NVMe SSD)* | `temperature` | Diagnostic | NVMe composite temperature (`°C`) plus `max_c`, `crit_c`, `alarm`, `model`, `firmware_rev`, PCIe link speed/width, and secondary sensor temps. |
 | **NVMe thermal alarm** *(NVMe SSD)* | `heat` | Diagnostic | `On` (`Problem`) when the NVMe controller asserts `temp1_alarm`. |
-| **Power supply max current** *(Raspberry Pi 5)* | `current` | Diagnostic | Negotiated USB-PD / bootloader max supply current (e.g., `5.0 A` vs `3.0 A`). |
-| **ARM frequency capped** *(legacy `get_throttled` kernels)* | `problem` | Diagnostic | Active ARM frequency capping flag + `occurred_since_boot` attribute. |
-| **Throttled** *(legacy `get_throttled` kernels)* | `problem` | Diagnostic | Active firmware throttling flag + `occurred_since_boot` attribute. |
-| **Soft temperature limit** *(legacy `get_throttled` kernels)* | `problem` | Diagnostic | Active soft temperature limit flag + `occurred_since_boot` attribute. |
+| **Power supply max current** *(Raspberry Pi 5)* | `current` | Diagnostic | Negotiated USB-PD / bootloader max supply current (e.g., `5.0 A` vs `3.0 A`) plus `official_rpi_psu`, `usb_max_current_enabled`, over-current flags, and `usb_pd_profiles`. |
+| **5V input voltage** *(Raspberry Pi 5 `/dev/vcio`)* | `voltage` | Diagnostic | Live PMIC `EXT5V_V` input voltage (`V`) — early visibility into sag before the `4.63 V` alarm. |
+| **Total PMIC power** *(Raspberry Pi 5 `/dev/vcio`)* | `power` | Diagnostic | Summed power (`W`) across all paired PMIC voltage × current rails. |
+| **SoC core voltage** *(Raspberry Pi 5 `/dev/vcio`)* | `voltage` | Diagnostic | Live PMIC `VDD_CORE_V` rail voltage (`V`). |
+| **SoC core current** *(Raspberry Pi 5 `/dev/vcio`)* | `current` | Diagnostic | Live PMIC `VDD_CORE_A` rail current (`A`). |
+| **RTC battery voltage** *(Raspberry Pi 5, when fitted)* | `voltage` | Diagnostic | Backup battery voltage (`V`) from `/sys/class/rtc/rtc0/battery_voltage` plus charging thresholds. |
+| **ARM frequency capped** *(sysfs or `/dev/vcio`)* | `problem` | Diagnostic | Active ARM frequency capping flag + `occurred_since_boot` attribute. |
+| **Throttled** *(sysfs or `/dev/vcio`)* | `problem` | Diagnostic | Active firmware throttling flag + `occurred_since_boot` attribute. |
+| **Soft temperature limit** *(sysfs or `/dev/vcio`)* | `problem` | Diagnostic | Active soft temperature limit flag + `occurred_since_boot` attribute. |
 
 ## Development
 

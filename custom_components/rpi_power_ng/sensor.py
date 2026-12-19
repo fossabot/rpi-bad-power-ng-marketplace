@@ -16,7 +16,9 @@ from homeassistant.const import (
     REVOLUTIONS_PER_MINUTE,
     EntityCategory,
     UnitOfElectricCurrent,
+    UnitOfElectricPotential,
     UnitOfFrequency,
+    UnitOfPower,
     UnitOfTemperature,
 )
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -26,19 +28,40 @@ from . import RpiHardwareCoordinator, RpiPowerNGConfigEntry, build_device_info
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from rpi_bad_power_ng import HardwareMetrics
+    from rpi_bad_power_ng import BoardInfo, HardwareMetrics
 
     from homeassistant.core import HomeAssistant
     from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+PARALLEL_UPDATES = 0
+
 
 @dataclass(frozen=True, kw_only=True)
 class RpiHardwareSensorDescription(SensorEntityDescription):
-    """Describes an auto-discovered Raspberry Pi sysfs diagnostic sensor."""
+    """Describes an auto-discovered Raspberry Pi sysfs/PMIC diagnostic sensor."""
 
     available_fn: Callable[[HardwareMetrics], bool]
     value_fn: Callable[[HardwareMetrics], float | int | None]
     attrs_fn: Callable[[HardwareMetrics], dict[str, Any]] | None = None
+
+
+def _cpu_temp_attrs(metrics: HardwareMetrics) -> dict[str, Any]:
+    if not metrics.cpu_trip_points:
+        return {}
+    attrs: dict[str, Any] = {}
+    active_points = [
+        point.temp_c for point in metrics.cpu_trip_points if point.trip_type == "active"
+    ]
+    critical_points = [
+        point.temp_c
+        for point in metrics.cpu_trip_points
+        if point.trip_type == "critical"
+    ]
+    if active_points:
+        attrs["active_trip_points_c"] = active_points
+    if critical_points:
+        attrs["critical_trip_c"] = critical_points[0]
+    return attrs
 
 
 def _fan_attrs(metrics: HardwareMetrics) -> dict[str, Any]:
@@ -85,14 +108,55 @@ def _cpu_freq_attrs(metrics: HardwareMetrics) -> dict[str, Any]:
 def _nvme_attrs(metrics: HardwareMetrics) -> dict[str, Any]:
     if metrics.nvme is None:
         return {}
+    nvme = metrics.nvme
     attrs: dict[str, Any] = {}
-    if metrics.nvme.max_c is not None:
-        attrs["max_c"] = metrics.nvme.max_c
-    if metrics.nvme.crit_c is not None:
-        attrs["crit_c"] = metrics.nvme.crit_c
-    if metrics.nvme.alarm is not None:
-        attrs["alarm"] = metrics.nvme.alarm
+    for key, value in (
+        ("max_c", nvme.max_c),
+        ("crit_c", nvme.crit_c),
+        ("alarm", nvme.alarm),
+        ("model", nvme.model),
+        ("firmware_rev", nvme.firmware_rev),
+        ("state", nvme.state),
+        ("pcie_link_speed", nvme.pcie_link_speed),
+        ("pcie_link_width", nvme.pcie_link_width),
+        ("pcie_max_link_speed", nvme.pcie_max_link_speed),
+        ("pcie_max_link_width", nvme.pcie_max_link_width),
+    ):
+        if value is not None:
+            attrs[key] = value
+    if nvme.sensor_temperatures_c:
+        attrs["sensor_temperatures_c"] = list(nvme.sensor_temperatures_c)
     return attrs
+
+
+def _pmic_power_attrs(metrics: HardwareMetrics) -> dict[str, Any]:
+    if metrics.pmic is None:
+        return {}
+    attrs: dict[str, Any] = {"rails_count": len(metrics.pmic.rails)}
+    if metrics.pmic.batt_v is not None:
+        attrs["batt_v"] = metrics.pmic.batt_v
+    return attrs
+
+
+def _rtc_battery_attrs(metrics: HardwareMetrics) -> dict[str, Any]:
+    if metrics.rtc_battery is None:
+        return {}
+    rtc = metrics.rtc_battery
+    attrs: dict[str, Any] = {}
+    if rtc.charging_voltage_v is not None:
+        attrs["charging_voltage_v"] = rtc.charging_voltage_v
+    if rtc.charging_voltage_min_v is not None:
+        attrs["charging_voltage_min_v"] = rtc.charging_voltage_min_v
+    if rtc.charging_voltage_max_v is not None:
+        attrs["charging_voltage_max_v"] = rtc.charging_voltage_max_v
+    return attrs
+
+
+def _has_active_rtc_battery(metrics: HardwareMetrics) -> bool:
+    rtc = metrics.rtc_battery
+    if rtc is None or rtc.battery_voltage_v is None:
+        return False
+    return rtc.battery_voltage_v > 0 or (rtc.charging_voltage_v or 0) > 0
 
 
 HARDWARE_SENSOR_DESCRIPTIONS: tuple[RpiHardwareSensorDescription, ...] = (
@@ -106,6 +170,7 @@ HARDWARE_SENSOR_DESCRIPTIONS: tuple[RpiHardwareSensorDescription, ...] = (
         suggested_display_precision=1,
         available_fn=lambda m: m.cpu_temperature_c is not None,
         value_fn=lambda m: m.cpu_temperature_c,
+        attrs_fn=_cpu_temp_attrs,
     ),
     RpiHardwareSensorDescription(
         key="rp1_temperature",
@@ -168,6 +233,65 @@ HARDWARE_SENSOR_DESCRIPTIONS: tuple[RpiHardwareSensorDescription, ...] = (
         value_fn=lambda m: m.nvme.temperature_c if m.nvme is not None else None,
         attrs_fn=_nvme_attrs,
     ),
+    RpiHardwareSensorDescription(
+        key="pmic_ext5v_voltage",
+        translation_key="pmic_ext5v_voltage",
+        device_class=SensorDeviceClass.VOLTAGE,
+        native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        suggested_display_precision=3,
+        available_fn=lambda m: m.pmic is not None and m.pmic.ext5v_v is not None,
+        value_fn=lambda m: m.pmic.ext5v_v if m.pmic is not None else None,
+    ),
+    RpiHardwareSensorDescription(
+        key="pmic_total_power",
+        translation_key="pmic_total_power",
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        suggested_display_precision=2,
+        available_fn=lambda m: m.pmic is not None and m.pmic.total_power_w is not None,
+        value_fn=lambda m: m.pmic.total_power_w if m.pmic is not None else None,
+        attrs_fn=_pmic_power_attrs,
+    ),
+    RpiHardwareSensorDescription(
+        key="pmic_vdd_core_voltage",
+        translation_key="pmic_vdd_core_voltage",
+        device_class=SensorDeviceClass.VOLTAGE,
+        native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        suggested_display_precision=3,
+        available_fn=lambda m: m.pmic is not None and m.pmic.vdd_core_v is not None,
+        value_fn=lambda m: m.pmic.vdd_core_v if m.pmic is not None else None,
+    ),
+    RpiHardwareSensorDescription(
+        key="pmic_vdd_core_current",
+        translation_key="pmic_vdd_core_current",
+        device_class=SensorDeviceClass.CURRENT,
+        native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        suggested_display_precision=3,
+        available_fn=lambda m: m.pmic is not None and m.pmic.vdd_core_a is not None,
+        value_fn=lambda m: m.pmic.vdd_core_a if m.pmic is not None else None,
+    ),
+    RpiHardwareSensorDescription(
+        key="rtc_battery_voltage",
+        translation_key="rtc_battery_voltage",
+        device_class=SensorDeviceClass.VOLTAGE,
+        native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        suggested_display_precision=2,
+        available_fn=_has_active_rtc_battery,
+        value_fn=lambda m: (
+            m.rtc_battery.battery_voltage_v if m.rtc_battery is not None else None
+        ),
+        attrs_fn=_rtc_battery_attrs,
+    ),
 )
 
 
@@ -195,7 +319,7 @@ async def async_setup_entry(
         entities.append(
             RaspberryPiPsuMaxCurrentSensor(
                 config_entry,
-                runtime_data.board_info.psu_max_current_ma,
+                runtime_data.board_info,
             )
         )
 
@@ -206,7 +330,7 @@ async def async_setup_entry(
 class RaspberryPiHardwareSensor(
     CoordinatorEntity[RpiHardwareCoordinator], SensorEntity
 ):
-    """Diagnostic sensor backed by read-only Raspberry Pi Linux sysfs telemetry."""
+    """Diagnostic sensor backed by read-only Raspberry Pi Linux sysfs/PMIC telemetry."""
 
     entity_description: RpiHardwareSensorDescription
     _attr_has_entity_name = True
@@ -262,12 +386,27 @@ class RaspberryPiPsuMaxCurrentSensor(SensorEntity):
     def __init__(
         self,
         config_entry: RpiPowerNGConfigEntry,
-        psu_max_current_ma: int,
+        board_info: BoardInfo,
     ) -> None:
         """Initialize the negotiated PSU max current sensor."""
         self._attr_unique_id = f"{config_entry.entry_id}_psu_max_current"
-        self._attr_native_value = psu_max_current_ma
+        self._attr_native_value = board_info.psu_max_current_ma
         self._attr_device_info = build_device_info(
             config_entry.entry_id,
-            config_entry.runtime_data.board_info,
+            board_info,
         )
+        attrs: dict[str, Any] = {}
+        psu = board_info.power_supply
+        if psu is not None:
+            for key, value in (
+                ("official_rpi_psu", psu.official_rpi_psu),
+                ("usb_max_current_enabled", psu.usb_max_current_enabled),
+                ("usb_over_current_detected", psu.usb_over_current_detected),
+                ("sd_over_current_detected", psu.sd_over_current_detected),
+            ):
+                if value is not None:
+                    attrs[key] = value
+            if psu.usb_pd_pdos:
+                attrs["usb_pd_profiles"] = [pdo.label for pdo in psu.usb_pd_pdos]
+        if attrs:
+            self._attr_extra_state_attributes = attrs

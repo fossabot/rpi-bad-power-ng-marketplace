@@ -5,6 +5,22 @@ All notable changes to **Raspberry Pi Power Supply Checker NG** will be document
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-19
+
+### Added
+- **Raspberry Pi 5 PMIC power & voltage telemetry (`rpi-bad-power-ng==0.5.0`):**
+  - Auto-discovered diagnostic sensors via pure-Python `/dev/vcio` mailbox `ioctl` (zero `vcgencmd`): **5V input voltage** (`EXT5V_V`), **Total PMIC power** (`W`), **SoC core voltage** (`V`), and **SoC core current** (`A`).
+  - **RTC backup battery voltage** sensor (auto-created only when a battery or charging voltage is present).
+- **`get_throttled` support on Raspberry Pi 5 / Linux 6.x** automatically enabled via `/dev/vcio` fallback (`ARM frequency capped`, `Throttled`, `Soft temperature limit`).
+- **Enriched sensor attributes**:
+  - `Power supply max current`: `official_rpi_psu`, `usb_max_current_enabled`, `usb_over_current_detected`, `sd_over_current_detected`, `usb_pd_profiles`.
+  - `NVMe temperature`: `model`, `firmware_rev`, `state`, `pcie_link_speed`, `pcie_link_width`, `pcie_max_link_speed`, `pcie_max_link_width`, `sensor_temperatures_c`.
+  - `CPU temperature`: `active_trip_points_c`, `critical_trip_c`.
+- **Under-voltage incident tracking** on `Power status` (`under_voltage_events` count and `last_under_voltage` UTC ISO timestamp).
+- **Options flow (`OptionsFlowWithReload`)** allowing configuration of `scan_interval` (`10–300 s`, default `30 s`) and `enable_pmic` (default `true`).
+- **`PARALLEL_UPDATES = 0`** on both `binary_sensor` and `sensor` platforms, recursive tuple-to-list normalization in `diagnostics.py`, `options` in diagnostics export, and full 5-locale translations (`en`, `es`, `fr`, `de`, `pt`).
+- Added repository `AGENTS.md` and updated `README.md` with the HACS Default badge.
+
 ## [0.3.0] - 2026-12-11
 
 ### Added

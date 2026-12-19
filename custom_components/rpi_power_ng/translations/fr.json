@@ -45,11 +45,26 @@
       "nvme_temperature": {
         "name": "Température NVMe"
       },
+      "pmic_ext5v_voltage": {
+        "name": "Tension d'entrée 5V"
+      },
+      "pmic_total_power": {
+        "name": "Puissance totale PMIC"
+      },
+      "pmic_vdd_core_current": {
+        "name": "Courant du cœur SoC"
+      },
+      "pmic_vdd_core_voltage": {
+        "name": "Tension du cœur SoC"
+      },
       "psu_max_current": {
         "name": "Courant maximal de l'alimentation"
       },
       "rp1_temperature": {
         "name": "Température RP1"
+      },
+      "rtc_battery_voltage": {
+        "name": "Tension de la batterie RTC"
       }
     }
   },
@@ -72,6 +87,22 @@
         }
       },
       "title": "Sous-tension détectée"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "enable_pmic": "Activer la télémétrie PMIC (/dev/vcio)",
+          "scan_interval": "Intervalle d'interrogation matériel (secondes)"
+        },
+        "data_description": {
+          "enable_pmic": "Lire les tensions des rails PMIC, le courant du cœur et la puissance totale sur Raspberry Pi 5 via /dev/vcio.",
+          "scan_interval": "Fréquence d'actualisation des capteurs de température, ventilateur, CPU, NVMe, throttling et PMIC (10–300 secondes)."
+        },
+        "description": "Configurer l'interrogation des diagnostics matériels et PMIC. La détection de sous-tension par push reste en temps réel.",
+        "title": "Options Raspberry Pi Power Supply Checker NG"
+      }
     }
   },
   "title": "Raspberry Pi Power Supply Checker NG"

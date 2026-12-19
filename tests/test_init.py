@@ -147,7 +147,7 @@ async def test_throttled_coordinator_error_paths(
     monkeypatch.setattr(
         "custom_components.rpi_power_ng.get_throttled_status", lambda: None
     )
-    with pytest.raises(UpdateFailed, match="get_throttled sysfs file is unavailable"):
+    with pytest.raises(UpdateFailed, match="get_throttled interface is unavailable"):
         await coordinator._async_update_data()
 
 

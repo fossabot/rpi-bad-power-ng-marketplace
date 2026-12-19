@@ -45,11 +45,26 @@
       "nvme_temperature": {
         "name": "NVMe temperature"
       },
+      "pmic_ext5v_voltage": {
+        "name": "5V input voltage"
+      },
+      "pmic_total_power": {
+        "name": "Total PMIC power"
+      },
+      "pmic_vdd_core_current": {
+        "name": "SoC core current"
+      },
+      "pmic_vdd_core_voltage": {
+        "name": "SoC core voltage"
+      },
       "psu_max_current": {
         "name": "Power supply max current"
       },
       "rp1_temperature": {
         "name": "RP1 temperature"
+      },
+      "rtc_battery_voltage": {
+        "name": "RTC battery voltage"
       }
     }
   },
@@ -72,6 +87,22 @@
         }
       },
       "title": "Under-voltage detected"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "enable_pmic": "Enable PMIC telemetry (/dev/vcio)",
+          "scan_interval": "Hardware polling interval (seconds)"
+        },
+        "data_description": {
+          "enable_pmic": "Query Raspberry Pi 5 PMIC rail voltages, core current, and total power via /dev/vcio.",
+          "scan_interval": "How often to poll temperature, fan, CPU frequency, NVMe, throttling, and PMIC telemetry (10–300 seconds)."
+        },
+        "description": "Configure polling behavior for Raspberry Pi hardware and PMIC diagnostics. Under-voltage push detection remains real-time.",
+        "title": "Raspberry Pi Power Supply Checker NG options"
+      }
     }
   },
   "title": "Raspberry Pi Power Supply Checker NG"

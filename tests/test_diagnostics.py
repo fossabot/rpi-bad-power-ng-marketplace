@@ -8,10 +8,15 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 import rpi_bad_power_ng
 from rpi_bad_power_ng import (
     BoardInfo,
+    BootloaderInfo,
     HardwareMetrics,
+    PmicMetrics,
+    PmicRail,
+    PowerSupplyInfo,
     ThrottledStatus,
     UnderVoltageLegacy,
     UnderVoltageNew,
+    UsbPdPdo,
 )
 
 from custom_components.rpi_power_ng.const import DOMAIN, NAME
@@ -189,8 +194,24 @@ async def test_diagnostics_redacts_serial_number_and_includes_hardware(
         processor="BCM2712",
         pcb_revision="1.0",
         psu_max_current_ma=5000,
+        power_supply=PowerSupplyInfo(
+            max_current_ma=5000,
+            official_rpi_psu=True,
+            usb_pd_pdos=(
+                UsbPdPdo(voltage_mv=5000, max_current_ma=5000, raw=0x0A0191F4),
+            ),
+        ),
+        bootloader=BootloaderInfo(version="66f33f7e"),
     )
-    hw = HardwareMetrics(cpu_temperature_c=48.5, rp1_temperature_c=59.0)
+    hw = HardwareMetrics(
+        cpu_temperature_c=48.5,
+        rp1_temperature_c=59.0,
+        pmic=PmicMetrics(
+            ext5v_v=5.104,
+            total_power_w=2.613,
+            rails=(PmicRail(name="VDD_CORE", voltage_v=0.9292, current_a=1.125),),
+        ),
+    )
 
     client = FakeUnderVoltage(values=[False], supports_push=False)
     patch_new_under_voltage(monkeypatch, lambda: client)
@@ -203,21 +224,27 @@ async def test_diagnostics_redacts_serial_number_and_includes_hardware(
     )
     monkeypatch.setattr("custom_components.rpi_power_ng.get_board_info", lambda: board)
     monkeypatch.setattr(
-        "custom_components.rpi_power_ng.get_hardware_metrics", lambda: hw
+        "custom_components.rpi_power_ng.get_hardware_metrics",
+        lambda **_kwargs: hw,
     )
     monkeypatch.setattr(
-        "custom_components.rpi_power_ng.diagnostics.get_hardware_metrics", lambda: hw
+        "custom_components.rpi_power_ng.diagnostics.get_hardware_metrics",
+        lambda **_kwargs: hw,
     )
 
-    entry = MockConfigEntry(domain=DOMAIN, title=NAME)
+    entry = MockConfigEntry(domain=DOMAIN, title=NAME, options={"enable_pmic": True})
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
     result = await async_get_config_entry_diagnostics(hass, entry)
 
+    assert result["options"] == {"enable_pmic": True}
     assert result["board_info"]["model"] == "Raspberry Pi 5 Model B Rev 1.0"
     assert result["board_info"]["psu_max_current_ma"] == 5000
     assert result["board_info"]["serial_number"] == "**REDACTED**"
+    # Tuples inside dataclasses are normalized to JSON lists
+    assert isinstance(result["board_info"]["power_supply"]["usb_pd_pdos"], list)
+    assert isinstance(result["hardware_metrics"]["pmic"]["rails"], list)
     assert result["hardware_metrics"]["cpu_temperature_c"] == 48.5
     assert result["hardware_metrics"]["rp1_temperature_c"] == 59.0

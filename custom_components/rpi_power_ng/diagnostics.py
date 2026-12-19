@@ -15,6 +15,7 @@ from rpi_bad_power_ng import (
 from homeassistant.components.diagnostics import async_redact_data
 
 from . import RpiPowerNGConfigEntry, safe_get_throttled_status
+from .const import CONF_ENABLE_PMIC, DEFAULT_ENABLE_PMIC
 
 if TYPE_CHECKING:
     from rpi_bad_power_ng import ThrottledStatus
@@ -24,8 +25,17 @@ if TYPE_CHECKING:
 TO_REDACT: set[str] = {"serial_number"}
 
 
+def _json_safe(value: Any) -> Any:
+    """Recursively convert tuples to lists so async_redact_data traverses them."""
+    if isinstance(value, dict):
+        return {key: _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    return value
+
+
 def _read_diagnostics(entry: RpiPowerNGConfigEntry) -> dict[str, Any]:
-    """Collect live diagnostics from the sysfs reader in an executor thread."""
+    """Collect live diagnostics from the sysfs/PMIC reader in an executor thread."""
     runtime_data = entry.runtime_data
     client = runtime_data.client
 
@@ -63,13 +73,15 @@ def _read_diagnostics(entry: RpiPowerNGConfigEntry) -> dict[str, Any]:
             "any_occurred": throttled.any_occurred,
         }
 
-    hardware = get_hardware_metrics()
+    enable_pmic = bool(entry.options.get(CONF_ENABLE_PMIC, DEFAULT_ENABLE_PMIC))
+    hardware = get_hardware_metrics(include_pmic=enable_pmic)
 
-    return {
+    raw_data: dict[str, Any] = {
         "library_version": rpi_bad_power_ng.__version__,
         "reader_type": type(client).__name__,
         "supports_push": runtime_data.supports_push,
         "sysfs_path": sysfs_path,
+        "options": dict(entry.options),
         "under_voltage": under_voltage,
         "under_voltage_error": under_voltage_error,
         "throttled_status": throttled_data,
@@ -79,6 +91,7 @@ def _read_diagnostics(entry: RpiPowerNGConfigEntry) -> dict[str, Any]:
             runtime_data.hardware_coordinator.last_update_success
         ),
     }
+    return dict(_json_safe(raw_data))
 
 
 async def async_get_config_entry_diagnostics(

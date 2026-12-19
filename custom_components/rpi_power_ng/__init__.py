@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import timedelta
+import functools
 import logging
 from typing import TYPE_CHECKING
 
@@ -25,7 +26,14 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import DOMAIN, ISSUE_UNDER_VOLTAGE
+from .const import (
+    CONF_ENABLE_PMIC,
+    CONF_SCAN_INTERVAL,
+    DEFAULT_ENABLE_PMIC,
+    DEFAULT_SCAN_INTERVAL,
+    DOMAIN,
+    ISSUE_UNDER_VOLTAGE,
+)
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -33,16 +41,19 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR]
-HARDWARE_SCAN_INTERVAL = timedelta(seconds=30)
+HARDWARE_SCAN_INTERVAL = timedelta(seconds=DEFAULT_SCAN_INTERVAL)
 
 
 class RpiHardwareCoordinator(DataUpdateCoordinator[HardwareMetrics]):
-    """Coordinator polling read-only Raspberry Pi sysfs hardware metrics."""
+    """Coordinator polling read-only Raspberry Pi sysfs and PMIC metrics."""
 
     def __init__(
         self,
         hass: HomeAssistant,
         config_entry: RpiPowerNGConfigEntry,
+        *,
+        update_interval: timedelta = HARDWARE_SCAN_INTERVAL,
+        enable_pmic: bool = DEFAULT_ENABLE_PMIC,
     ) -> None:
         """Initialize the hardware telemetry coordinator."""
         super().__init__(
@@ -50,22 +61,27 @@ class RpiHardwareCoordinator(DataUpdateCoordinator[HardwareMetrics]):
             _LOGGER,
             config_entry=config_entry,
             name=f"{DOMAIN}_hardware",
-            update_interval=HARDWARE_SCAN_INTERVAL,
+            update_interval=update_interval,
             always_update=False,
         )
+        self._enable_pmic = enable_pmic
 
     async def _async_update_data(self) -> HardwareMetrics:
-        """Read thermal, fan, CPU frequency, and NVMe sysfs metrics in executor."""
-        return await self.hass.async_add_executor_job(get_hardware_metrics)
+        """Read thermal, fan, CPU frequency, NVMe, RTC & PMIC metrics in executor."""
+        return await self.hass.async_add_executor_job(
+            functools.partial(get_hardware_metrics, include_pmic=self._enable_pmic)
+        )
 
 
 class RpiThrottledCoordinator(DataUpdateCoordinator[ThrottledStatus]):
-    """Coordinator polling the legacy ``get_throttled`` firmware bitmask once."""
+    """Coordinator polling the ``get_throttled`` firmware bitmask once."""
 
     def __init__(
         self,
         hass: HomeAssistant,
         config_entry: RpiPowerNGConfigEntry,
+        *,
+        update_interval: timedelta = HARDWARE_SCAN_INTERVAL,
     ) -> None:
         """Initialize the throttled bitmask coordinator."""
         super().__init__(
@@ -73,7 +89,7 @@ class RpiThrottledCoordinator(DataUpdateCoordinator[ThrottledStatus]):
             _LOGGER,
             config_entry=config_entry,
             name=f"{DOMAIN}_throttled",
-            update_interval=HARDWARE_SCAN_INTERVAL,
+            update_interval=update_interval,
             always_update=False,
         )
 
@@ -86,7 +102,7 @@ class RpiThrottledCoordinator(DataUpdateCoordinator[ThrottledStatus]):
                 f"Failed to read Raspberry Pi throttled status: {err}"
             ) from err
         if status is None:
-            raise UpdateFailed("Raspberry Pi get_throttled sysfs file is unavailable")
+            raise UpdateFailed("Raspberry Pi get_throttled interface is unavailable")
         return status
 
 
@@ -106,7 +122,7 @@ type RpiPowerNGConfigEntry = ConfigEntry[RpiPowerRuntimeData]
 
 
 def safe_get_throttled_status() -> ThrottledStatus | None:
-    """Read decoded ``get_throttled`` bitmask if exposed by kernel."""
+    """Read decoded ``get_throttled`` bitmask if exposed by sysfs or ``/dev/vcio``."""
     try:
         return get_throttled_status()
     except OSError as err:
@@ -155,16 +171,28 @@ async def async_setup_entry(
             translation_placeholders={"error": str(err)},
         ) from err
 
+    scan_interval = timedelta(
+        seconds=int(entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL))
+    )
+    enable_pmic = bool(entry.options.get(CONF_ENABLE_PMIC, DEFAULT_ENABLE_PMIC))
+
     supports_push = client.supports_push
     initial_throttled = await hass.async_add_executor_job(safe_get_throttled_status)
     throttled_coordinator: RpiThrottledCoordinator | None = None
     if initial_throttled is not None:
-        throttled_coordinator = RpiThrottledCoordinator(hass, entry)
+        throttled_coordinator = RpiThrottledCoordinator(
+            hass, entry, update_interval=scan_interval
+        )
         throttled_coordinator.async_set_updated_data(initial_throttled)
 
     board_info = await hass.async_add_executor_job(get_board_info)
 
-    hardware_coordinator = RpiHardwareCoordinator(hass, entry)
+    hardware_coordinator = RpiHardwareCoordinator(
+        hass,
+        entry,
+        update_interval=scan_interval,
+        enable_pmic=enable_pmic,
+    )
     await hardware_coordinator.async_config_entry_first_refresh()
 
     entry.runtime_data = RpiPowerRuntimeData(

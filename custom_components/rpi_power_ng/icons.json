@@ -44,8 +44,23 @@
       "nvme_temperature": {
         "default": "mdi:harddisk"
       },
+      "pmic_ext5v_voltage": {
+        "default": "mdi:flash"
+      },
+      "pmic_total_power": {
+        "default": "mdi:lightning-bolt"
+      },
+      "pmic_vdd_core_current": {
+        "default": "mdi:current-dc"
+      },
+      "pmic_vdd_core_voltage": {
+        "default": "mdi:chip"
+      },
       "psu_max_current": {
         "default": "mdi:current-dc"
+      },
+      "rtc_battery_voltage": {
+        "default": "mdi:battery"
       }
     }
   }

@@ -16,6 +16,7 @@ from homeassistant.components.binary_sensor import (
 from homeassistant.const import EntityCategory
 from homeassistant.helpers.issue_registry import IssueSeverity, async_create_issue
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from . import (
     RpiHardwareCoordinator,
@@ -42,6 +43,8 @@ if TYPE_CHECKING:
     from . import RpiPowerNGConfigEntry, RpiPowerRuntimeData
 
 _LOGGER = logging.getLogger(__name__)
+
+PARALLEL_UPDATES = 0
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -131,17 +134,30 @@ class RaspberryPiPowerBinarySensor(BinarySensorEntity):
         self._under_voltage: UnderVoltage = runtime_data.client
         self._supports_push = runtime_data.supports_push
         self._watch_task: asyncio.Task[None] | None = None
+        self._monitoring_mode = "push" if runtime_data.supports_push else "polling"
+        self._under_voltage_events = 1 if runtime_data.initial_under_voltage else 0
+        self._last_under_voltage: str | None = (
+            dt_util.utcnow().isoformat() if runtime_data.initial_under_voltage else None
+        )
 
         self._attr_should_poll = not runtime_data.supports_push
         self._attr_unique_id = f"{config_entry.entry_id}_power_status"
         self._attr_is_on = runtime_data.initial_under_voltage
         self._attr_available = True
-        self._attr_extra_state_attributes = {
-            "monitoring_mode": "push" if runtime_data.supports_push else "polling"
-        }
         self._attr_device_info = build_device_info(
             config_entry.entry_id, runtime_data.board_info
         )
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return monitoring mode and under-voltage incident tracking attributes."""
+        attrs: dict[str, Any] = {
+            "monitoring_mode": self._monitoring_mode,
+            "under_voltage_events": self._under_voltage_events,
+        }
+        if self._last_under_voltage is not None:
+            attrs["last_under_voltage"] = self._last_under_voltage
+        return attrs
 
     def _report_under_voltage(self) -> None:
         """Log a warning and raise a persistent fixable repair issue."""
@@ -161,6 +177,8 @@ class RaspberryPiPowerBinarySensor(BinarySensorEntity):
         self._attr_available = True
         if self._attr_is_on != value:
             if value:
+                self._under_voltage_events += 1
+                self._last_under_voltage = dt_util.utcnow().isoformat()
                 self._report_under_voltage()
             elif self._attr_is_on:
                 _LOGGER.debug(DESCRIPTION_NORMALIZED)

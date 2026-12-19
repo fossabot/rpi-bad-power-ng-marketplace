@@ -30,11 +30,11 @@ def default_empty_board_and_hardware(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     monkeypatch.setattr(
         "custom_components.rpi_power_ng.get_hardware_metrics",
-        lambda: HardwareMetrics(),
+        lambda **_kwargs: HardwareMetrics(),
     )
     monkeypatch.setattr(
         "custom_components.rpi_power_ng.diagnostics.get_hardware_metrics",
-        lambda: HardwareMetrics(),
+        lambda **_kwargs: HardwareMetrics(),
     )
 
 
